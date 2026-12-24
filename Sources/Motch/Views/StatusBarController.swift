@@ -9,6 +9,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let activityManager: ActivityManager
     private let timerProvider: TimerActivityProvider
     private let batteryProvider: BatteryActivityProvider
+    private let musicProvider: MusicActivityProvider
+    private let audioDeviceProvider: AudioDeviceActivityProvider
+    private let volumeProvider: VolumeActivityProvider
     private let onStashClipboard: () -> Void
     private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
@@ -19,6 +22,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         activityManager: ActivityManager,
         timerProvider: TimerActivityProvider,
         batteryProvider: BatteryActivityProvider,
+        musicProvider: MusicActivityProvider,
+        audioDeviceProvider: AudioDeviceActivityProvider,
+        volumeProvider: VolumeActivityProvider,
         onStashClipboard: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
@@ -28,6 +34,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self.activityManager = activityManager
         self.timerProvider = timerProvider
         self.batteryProvider = batteryProvider
+        self.musicProvider = musicProvider
+        self.audioDeviceProvider = audioDeviceProvider
+        self.volumeProvider = volumeProvider
         self.onStashClipboard = onStashClipboard
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
@@ -50,7 +59,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let titleItem = NSMenuItem(title: "Motch v0.3", action: nil, keyEquivalent: "")
+        let titleItem = NSMenuItem(title: "Motch v1.0", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
@@ -67,6 +76,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             batteryLine.isEnabled = false
             menu.addItem(batteryLine)
         }
+
+        let audioLine = NSMenuItem(
+            title: "Audio: \(audioDeviceProvider.deviceName) (\(volumeProvider.isMuted ? "Muted" : "\(volumeProvider.percentage)%"))",
+            action: nil,
+            keyEquivalent: ""
+        )
+        audioLine.isEnabled = false
+        menu.addItem(audioLine)
 
         menu.addItem(.separator())
 
@@ -109,6 +126,37 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let timerParent = NSMenuItem(title: "Timer", action: nil, keyEquivalent: "")
         timerParent.submenu = timerMenu
         menu.addItem(timerParent)
+
+        if musicProvider.hasTrack {
+            let musicMenu = NSMenu()
+            let trackItem = NSMenuItem(
+                title: musicProvider.artist.isEmpty ? musicProvider.title : "\(musicProvider.title) — \(musicProvider.artist)",
+                action: nil,
+                keyEquivalent: ""
+            )
+            trackItem.isEnabled = false
+            musicMenu.addItem(trackItem)
+
+            let playPauseItem = NSMenuItem(
+                title: musicProvider.isPlaying ? "Pause" : "Play",
+                action: #selector(toggleMusicPlayback),
+                keyEquivalent: ""
+            )
+            playPauseItem.target = self
+            musicMenu.addItem(playPauseItem)
+
+            let nextItem = NSMenuItem(title: "Next Track", action: #selector(nextMusicTrack), keyEquivalent: "")
+            nextItem.target = self
+            musicMenu.addItem(nextItem)
+
+            let prevItem = NSMenuItem(title: "Previous Track", action: #selector(prevMusicTrack), keyEquivalent: "")
+            prevItem.target = self
+            musicMenu.addItem(prevItem)
+
+            let musicParent = NSMenuItem(title: musicProvider.source?.displayName ?? "Music", action: nil, keyEquivalent: "")
+            musicParent.submenu = musicMenu
+            menu.addItem(musicParent)
+        }
 
         menu.addItem(.separator())
 
@@ -210,6 +258,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func resetTimer() {
         timerProvider.reset()
+    }
+
+    @objc private func toggleMusicPlayback() {
+        musicProvider.togglePlayPause()
+    }
+
+    @objc private func nextMusicTrack() {
+        musicProvider.nextTrack()
+    }
+
+    @objc private func prevMusicTrack() {
+        musicProvider.previousTrack()
     }
 
     @objc private func stashClipboard() {

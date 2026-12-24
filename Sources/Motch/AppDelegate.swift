@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var activityManager: ActivityManager?
     private var timerProvider: TimerActivityProvider?
     private var batteryProvider: BatteryActivityProvider?
+    private var musicProvider: MusicActivityProvider?
+    private var audioDeviceProvider: AudioDeviceActivityProvider?
+    private var volumeProvider: VolumeActivityProvider?
     private var stateMachine: IslandStateMachine?
     private var panelController: IslandPanelController?
     private var statusBarController: StatusBarController?
@@ -33,10 +36,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let activityManager = ActivityManager(settings: settings)
         self.activityManager = activityManager
+
         let timerProvider = TimerActivityProvider()
         let batteryProvider = BatteryActivityProvider()
+        let musicProvider = MusicActivityProvider()
+        let audioDeviceProvider = AudioDeviceActivityProvider()
+        let volumeProvider = VolumeActivityProvider()
+
         self.timerProvider = timerProvider
         self.batteryProvider = batteryProvider
+        self.musicProvider = musicProvider
+        self.audioDeviceProvider = audioDeviceProvider
+        self.volumeProvider = volumeProvider
 
         stateMachine.isShowingTallContent = { [weak stateMachine, weak timerProvider] in
             guard let stateMachine, let timerProvider else { return false }
@@ -59,8 +70,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stateMachine.updateActiveActivityCount(activityManager.activeProviders.count)
         }
 
+        // Register in build-plan order (runtime display priority is resolved by ActivityManager).
         activityManager.register(timerProvider)
         activityManager.register(batteryProvider)
+        activityManager.register(musicProvider)
+        activityManager.register(audioDeviceProvider)
+        activityManager.register(volumeProvider)
 
         shelfStore.onFeedback = { [weak stateMachine] feedback in
             stateMachine?.showTransientFeedback(feedback)
@@ -88,6 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             activityManager: activityManager,
             timerProvider: timerProvider,
             batteryProvider: batteryProvider,
+            musicProvider: musicProvider,
+            audioDeviceProvider: audioDeviceProvider,
+            volumeProvider: volumeProvider,
             onStashClipboard: { [weak self] in self?.stashCurrentClipboardSilently() },
             onOpenSettings: { [weak self] in self?.showSettingsWindow() },
             onQuit: { NSApp.terminate(nil) }
@@ -180,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 630),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

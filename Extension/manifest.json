@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Motch Media Bridge",
+  "version": "1.0.0",
+  "description": "Streams real-time song metadata, album art, playback progress, and controls from YouTube Music, YouTube, and Spotify Web to the Motch macOS notch app over localhost.",
+  "permissions": [],
+  "host_permissions": [
+    "http://127.0.0.1:17924/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://music.youtube.com/*",
+        "https://www.youtube.com/*",
+        "https://open.spotify.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Motch Media Bridge"
+  }
+}

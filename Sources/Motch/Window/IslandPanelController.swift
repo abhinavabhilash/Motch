@@ -176,8 +176,10 @@ final class IslandPanelController {
             case .minimal:
                 self.activityManager.cycleActivity(forward: forward)
             case .expanded:
-                // Only switch tabs when not horizontally scrolling a wide Shelf.
-                if self.stateMachine.selectedTab == .activities || self.shelfStore.items.count <= 3 {
+                // Only switch tabs when not horizontally scrolling a wide Shelf or Activities strip.
+                if self.stateMachine.selectedTab == .shelf && self.shelfStore.items.count <= 3 {
+                    self.stateMachine.toggleExpandedTab()
+                } else if self.stateMachine.selectedTab == .activities && self.activityManager.providers.filter({ self.activityManager.isProviderEnabled($0.id) }).count <= 2 {
                     self.stateMachine.toggleExpandedTab()
                 }
             default:

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body {
+      margin: 0;
+      padding: 14px 16px;
+      width: 240px;
+      background: #0a0a0c;
+      color: #f5f5f7;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #666;
+    }
+    .dot.ok {
+      background: #30d158;
+      box-shadow: 0 0 8px rgba(48, 209, 88, 0.7);
+    }
+    .dot.err {
+      background: #ff453a;
+    }
+    h1 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    p {
+      margin: 8px 0 0;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #98989f;
+    }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <div id="dot" class="dot"></div>
+    <h1 id="status">Checking Motch…</h1>
+  </div>
+  <p id="detail">Syncs YouTube Music, YouTube &amp; Spotify Web to Motch over localhost (127.0.0.1).</p>
+  <script src="popup.js"></script>
+</body>
+</html>

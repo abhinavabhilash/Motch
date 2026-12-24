@@ -435,7 +435,15 @@ struct IslandView: View {
 
     private var activitiesBody: some View {
         let timerProvider = activityManager.providers.first(where: { $0.id == "timer" }) as? TimerActivityProvider
-        let enabledProviders = activityManager.providers.filter { activityManager.isProviderEnabled($0.id) }
+        let musicProvider = activityManager.providers.first(where: { $0.id == "music" }) as? MusicActivityProvider
+        let rawEnabled = activityManager.providers.filter { activityManager.isProviderEnabled($0.id) }
+        // Put Now Playing first when a song is loaded so hovering open shows the full song card right away.
+        let enabledProviders: [any ActivityProvider] = {
+            if let musicProvider, musicProvider.hasTrack, activityManager.isProviderEnabled(musicProvider.id) {
+                return [musicProvider] + rawEnabled.filter { $0.id != musicProvider.id }
+            }
+            return rawEnabled
+        }()
         return Group {
             if let timerProvider, timerProvider.isShowingCustomInput, !timerProvider.isActive {
                 TimerWheelPicker(
@@ -464,12 +472,15 @@ struct IslandView: View {
                 .frame(height: 96)
                 .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
-                HStack(spacing: 8) {
-                    ForEach(enabledProviders, id: \.id) { provider in
-                        provider.makeExpandedView()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(enabledProviders, id: \.id) { provider in
+                            provider.makeExpandedView()
+                        }
                     }
+                    .padding(.horizontal, 1)
                 }
-                .frame(height: 96)
+                .frame(height: 102)
             }
         }
     }

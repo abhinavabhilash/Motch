@@ -13,12 +13,15 @@ case "$CONFIG" in
 esac
 
 APP_NAME="Motch"
+APP_VERSION="${MOTCH_VERSION:-1.0.0}"
+APP_BUILD="${MOTCH_BUILD:-10}"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+ICON_PATH="${ROOT_DIR}/Resources/AppIcon.icns"
 
-echo "Building ${APP_NAME} (${CONFIG})..."
+echo "Building ${APP_NAME} v${APP_VERSION} (${CONFIG})..."
 cd "$ROOT_DIR"
 
 BUILD_ARGS=(-c "$CONFIG")
@@ -50,7 +53,11 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$EXECUTABLE" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
-cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
+if [[ -f "$ICON_PATH" ]]; then
+  cp "$ICON_PATH" "${RESOURCES_DIR}/AppIcon.icns"
+fi
+
+cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -67,12 +74,16 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
     <string>Motch</string>
     <key>CFBundleDisplayName</key>
     <string>Motch</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>${APP_BUILD}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -81,12 +92,19 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Motch uses Apple Events only to read track info and control playback when the browser extension is not installed.</string>
 </dict>
 </plist>
 EOF
 
-echo "Ad-hoc signing ${APP_BUNDLE}..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+if [[ -n "${MOTCH_SIGN_IDENTITY:-}" ]]; then
+  echo "Signing ${APP_BUNDLE} with Developer ID: ${MOTCH_SIGN_IDENTITY}..."
+  codesign --force --deep --options runtime --timestamp --sign "$MOTCH_SIGN_IDENTITY" "$APP_BUNDLE"
+else
+  echo "Ad-hoc signing ${APP_BUNDLE} (set MOTCH_SIGN_IDENTITY for Developer ID signing)..."
+  codesign --force --deep --sign - "$APP_BUNDLE"
+fi
 
 echo "Done! Launch with:"
 echo "  open \"${APP_BUNDLE}\""

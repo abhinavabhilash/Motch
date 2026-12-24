@@ -486,7 +486,7 @@ private struct TimerExpandedCard: View {
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(width: 214, height: 96, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.white.opacity(provider.isFinished && provider.ringPulse ? 0.10 : 0.055))
