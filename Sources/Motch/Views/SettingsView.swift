@@ -29,15 +29,50 @@ final class LaunchAtLoginModel {
     }
 }
 
-/// Lightweight macOS Settings window for Motch v0.1.
+/// Lightweight macOS Settings window for Motch v0.2.
 struct SettingsView: View {
     @Bindable var settings: AppSettings
+    let shelfStore: ShelfStore
     let launchAtLogin: LaunchAtLoginModel
     let geometrySummary: String
     let reduceMotion: Bool
+    let onShortcutSettingChanged: (Bool) -> Void
 
     var body: some View {
         Form {
+            Section("Temporary Shelf") {
+                Picker("Expire unpinned items", selection: $settings.shelfExpiry) {
+                    ForEach(ShelfExpiry.allCases) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+
+                Toggle("Global stash shortcut (⌥⌘V)", isOn: Binding(
+                    get: { settings.globalStashShortcutEnabled },
+                    set: { enabled in
+                        settings.globalStashShortcutEnabled = enabled
+                        onShortcutSettingChanged(enabled)
+                    }
+                ))
+
+                LabeledContent("Storage used") {
+                    Text(shelfStore.formattedUsage)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
+                HStack {
+                    Button("Reveal Shelf Folder") {
+                        shelfStore.revealShelfFolder()
+                    }
+                    Spacer()
+                    Button("Clear Unpinned") {
+                        shelfStore.clearUnpinned()
+                    }
+                    .disabled(!shelfStore.items.contains(where: { !$0.isPinned }))
+                }
+            }
+
             Section("Behavior") {
                 Toggle("Enable hover activation", isOn: $settings.isEnabled)
 

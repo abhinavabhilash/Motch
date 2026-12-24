@@ -12,6 +12,8 @@ final class AppSettings {
         static let collapseDelay = "motch.collapseDelay"
         static let peekPadding = "motch.peekPadding"
         static let hapticsEnabled = "motch.hapticsEnabled"
+        static let shelfExpiry = "motch.shelfExpiry"
+        static let globalStashShortcutEnabled = "motch.globalStashShortcutEnabled"
     }
 
     private let defaults: UserDefaults
@@ -41,6 +43,16 @@ final class AppSettings {
         didSet { defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled) }
     }
 
+    /// How long unpinned Shelf items remain before expiring automatically.
+    var shelfExpiry: ShelfExpiry {
+        didSet { defaults.set(shelfExpiry.rawValue, forKey: Keys.shelfExpiry) }
+    }
+
+    /// Enables the global ⌥⌘V shortcut that stashes clipboard contents without opening the island.
+    var globalStashShortcutEnabled: Bool {
+        didSet { defaults.set(globalStashShortcutEnabled, forKey: Keys.globalStashShortcutEnabled) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
@@ -48,6 +60,13 @@ final class AppSettings {
         self.collapseDelay = defaults.object(forKey: Keys.collapseDelay) as? Double ?? 0.30
         self.peekPadding = defaults.object(forKey: Keys.peekPadding) as? Double ?? 20.0
         self.hapticsEnabled = defaults.object(forKey: Keys.hapticsEnabled) as? Bool ?? true
+        if let rawExpiry = defaults.string(forKey: Keys.shelfExpiry),
+           let parsed = ShelfExpiry(rawValue: rawExpiry) {
+            self.shelfExpiry = parsed
+        } else {
+            self.shelfExpiry = .twentyFourHours
+        }
+        self.globalStashShortcutEnabled = defaults.object(forKey: Keys.globalStashShortcutEnabled) as? Bool ?? true
     }
 
     func resetDefaults() {
@@ -56,5 +75,7 @@ final class AppSettings {
         collapseDelay = 0.30
         peekPadding = 20.0
         hapticsEnabled = true
+        shelfExpiry = .twentyFourHours
+        globalStashShortcutEnabled = true
     }
 }

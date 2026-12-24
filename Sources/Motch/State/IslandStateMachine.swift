@@ -1,13 +1,15 @@
 import AppKit
 
 /// The visual states of the Motch island.
-/// Future milestones will add `.compact`, `.minimal`, and `.dropTarget` here.
+/// Future milestones will add `.compact` and `.minimal` here.
 enum IslandState: Equatable, Sendable {
     /// Matches the physical notch exactly (or a quiet pill on non-notched displays).
     case idle
     /// Cursor is nearby (~20 pt); island grows slightly with a light haptic tap.
     case peek
-    /// Cursor hovered for the configured delay (or user opened manually); full card visible.
+    /// File, image, link, or text is dragged near the notch; opens at once and highlights.
+    case dropTarget
+    /// Cursor hovered for the configured delay (or user opened manually); full card & shelf visible.
     case expanded
 }
 
@@ -21,6 +23,9 @@ final class IslandStateMachine {
     /// True once the shape has expanded enough for interior content to fade in.
     private(set) var isContentVisible: Bool = false
 
+    /// Brief toast message shown below the notch after `⌥⌘V` without opening the card.
+    private(set) var toastFeedback: ShelfFeedback?
+
     /// Updated whenever macOS Accessibility "Reduce Motion" changes.
     private(set) var reduceMotion: Bool
 
@@ -33,13 +38,20 @@ final class IslandStateMachine {
     /// so the panel controller can keep `ignoresMouseEvents` accurate.
     var onStateChange: (() -> Void)?
 
+    /// Called right before showing the expanded card so expired items are pruned on open.
+    var onWillExpand: (() -> Void)?
+
     private var expandTask: Task<Void, Never>?
     private var collapseTask: Task<Void, Never>?
     private var contentFadeTask: Task<Void, Never>?
+    private var toastClearTask: Task<Void, Never>?
 
     /// Prevents immediate re-opening if the user explicitly collapsed via Esc or swipe up
     /// while the cursor is still sitting on top of the notch.
     private var suppressHoverUntilExit: Bool = false
+
+    /// Tracks whether the user is currently dragging something over the drop zone.
+    private var isDropActive: Bool = false
 
     init(geometry: NotchGeometry, settings: AppSettings) {
         self.geometry = geometry
@@ -50,9 +62,17 @@ final class IslandStateMachine {
     var currentSize: CGSize {
         switch state {
         case .idle:
+            if toastFeedback != nil {
+                return CGSize(width: max(geometry.idleWidth + 88, 260), height: geometry.idleHeight + 28)
+            }
             return CGSize(width: geometry.idleWidth, height: geometry.idleHeight)
         case .peek:
+            if toastFeedback != nil {
+                return CGSize(width: max(geometry.peekSize.width + 64, 260), height: geometry.idleHeight + 28)
+            }
             return geometry.peekSize
+        case .dropTarget:
+            return CGSize(width: geometry.expandedSize.width, height: geometry.expandedSize.height - 20)
         case .expanded:
             return geometry.expandedSize
         }
@@ -75,6 +95,17 @@ final class IslandStateMachine {
         )
     }
 
+    /// Slightly wider trigger zone used while dragging files/text toward the notch.
+    var dropTriggerRect: CGRect {
+        let base = geometry.hitRect(for: CGSize(width: geometry.idleWidth, height: geometry.idleHeight))
+        return CGRect(
+            x: base.minX - 64,
+            y: base.minY - 52,
+            width: base.width + 128,
+            height: base.height + 56
+        )
+    }
+
     /// Updates screen geometry after display changes, sleep/wake, or plugging in a monitor.
     func updateGeometry(_ newGeometry: NotchGeometry) {
         guard geometry != newGeometry else { return }
@@ -87,12 +118,29 @@ final class IslandStateMachine {
     }
 
     /// Feeds the latest cursor location (in global AppKit screen coordinates).
-    func handleMouseMoved(to point: CGPoint) {
+    func handleMouseMoved(to point: CGPoint, isDragging: Bool) {
         guard settings.isEnabled else {
             if state != .idle {
                 collapseImmediately(requireExit: false)
             }
             return
+        }
+
+        // During a drag gesture from outside, open immediately as a drop target when entering the zone.
+        // Do not hijack `.expanded` so dragging a tile out of the Shelf works cleanly.
+        if isDragging && state != .expanded {
+            if dropTriggerRect.contains(point) || (isDropActive && interactiveRect.insetBy(dx: -16, dy: -16).contains(point)) {
+                if state != .dropTarget {
+                    beginDropTarget()
+                }
+                return
+            } else if isDropActive {
+                endDropTarget()
+                return
+            }
+        } else if !isDragging && isDropActive {
+            // Drag ended outside the drop destination callbacks (safety cleanup).
+            endDropTarget()
         }
 
         switch state {
@@ -107,7 +155,6 @@ final class IslandStateMachine {
             }
 
         case .peek:
-            // Keep peeking while inside either the trigger zone or the slightly larger peek shape.
             if peekTriggerRect.contains(point) || interactiveRect.insetBy(dx: -8, dy: -8).contains(point) {
                 collapseTask?.cancel()
                 collapseTask = nil
@@ -120,13 +167,68 @@ final class IslandStateMachine {
                 scheduleCollapse()
             }
 
+        case .dropTarget:
+            break
+
         case .expanded:
-            // Give a small margin around the expanded card so edge clicks never collapse it.
             if interactiveRect.insetBy(dx: -10, dy: -10).contains(point) {
                 collapseTask?.cancel()
                 collapseTask = nil
             } else {
                 scheduleCollapse()
+            }
+        }
+    }
+
+    /// Opens immediately into the highlighted drop target state.
+    func beginDropTarget() {
+        cancelTimers()
+        isDropActive = true
+        suppressHoverUntilExit = false
+        transition(to: .dropTarget, triggerHaptic: state == .idle)
+    }
+
+    /// Leaves the drop target state back to idle after a drag moves away or cancels.
+    func endDropTarget() {
+        guard isDropActive || state == .dropTarget else { return }
+        isDropActive = false
+        if state == .dropTarget {
+            scheduleCollapse()
+        }
+    }
+
+    /// Called right after a successful drop onto the shelf so the user sees the new tile.
+    func completeDrop(success: Bool) {
+        isDropActive = false
+        cancelTimers()
+        if success {
+            onWillExpand?()
+            transition(to: .expanded, triggerHaptic: true)
+        } else {
+            transition(to: .idle, triggerHaptic: false)
+        }
+    }
+
+    /// Displays a subtle transient toast under the notch without expanding the full card
+    /// (used when stashing via global `⌥⌘V` shortcut).
+    func showTransientFeedback(_ feedback: ShelfFeedback) {
+        if settings.hapticsEnabled {
+            let pattern: NSHapticFeedbackManager.FeedbackPattern = feedback.tone == .warning ? .levelChange : .alignment
+            NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+        }
+
+        // If the card is already open, ShelfStore shows the notice inside the header.
+        guard state == .idle || state == .peek else { return }
+
+        toastFeedback = feedback
+        onStateChange?()
+        toastClearTask?.cancel()
+        toastClearTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.35))
+            guard !Task.isCancelled, let self else { return }
+            if self.toastFeedback?.id == feedback.id {
+                self.toastFeedback = nil
+                self.onStateChange?()
             }
         }
     }
@@ -137,7 +239,7 @@ final class IslandStateMachine {
         switch state {
         case .idle, .peek:
             expandImmediately()
-        case .expanded:
+        case .dropTarget, .expanded:
             break
         }
     }
@@ -166,11 +268,14 @@ final class IslandStateMachine {
 
     func expandImmediately() {
         cancelTimers()
+        isDropActive = false
+        onWillExpand?()
         transition(to: .expanded, triggerHaptic: state == .idle)
     }
 
     func collapseImmediately(requireExit: Bool) {
         cancelTimers()
+        isDropActive = false
         suppressHoverUntilExit = requireExit
         transition(to: .idle, triggerHaptic: false)
     }
@@ -184,6 +289,7 @@ final class IslandStateMachine {
             }
             guard !Task.isCancelled, let self, self.state == .peek else { return }
             self.expandTask = nil
+            self.onWillExpand?()
             self.transition(to: .expanded, triggerHaptic: false)
         }
     }
@@ -197,6 +303,7 @@ final class IslandStateMachine {
             }
             guard !Task.isCancelled, let self else { return }
             self.collapseTask = nil
+            self.isDropActive = false
             self.transition(to: .idle, triggerHaptic: false)
         }
     }
@@ -204,6 +311,11 @@ final class IslandStateMachine {
     private func transition(to newState: IslandState, triggerHaptic: Bool) {
         guard state != newState else { return }
         state = newState
+
+        if newState == .expanded || newState == .dropTarget {
+            toastFeedback = nil
+            toastClearTask?.cancel()
+        }
 
         // Hide content immediately on collapse so text never clips against a shrinking shape.
         // Fade content in shortly after the spring begins growing on expand.

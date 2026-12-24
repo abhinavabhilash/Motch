@@ -1,15 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Coordinates app startup, display/wake/accessibility notifications,
-/// the notch panel controller, menu bar item, and Settings window.
+/// Coordinates app startup, Shelf persistence, global `⌥⌘V` hotkey,
+/// display/wake/accessibility notifications, panel controller, menu bar, and Settings window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings()
     private let launchAtLogin = LaunchAtLoginModel()
+    private var shelfStore: ShelfStore?
     private var stateMachine: IslandStateMachine?
     private var panelController: IslandPanelController?
     private var statusBarController: StatusBarController?
+    private var globalHotKey: GlobalHotKey?
     private var settingsWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -18,16 +20,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        let shelfStore = ShelfStore(settings: settings)
+        self.shelfStore = shelfStore
+        shelfStore.startMaintenanceLoop()
+
         let geometry = NotchGeometry.measure(screen: screen)
         let stateMachine = IslandStateMachine(geometry: geometry, settings: settings)
         self.stateMachine = stateMachine
 
-        let panelController = IslandPanelController(stateMachine: stateMachine)
+        shelfStore.onFeedback = { [weak stateMachine] feedback in
+            stateMachine?.showTransientFeedback(feedback)
+        }
+
+        let panelController = IslandPanelController(stateMachine: stateMachine, shelfStore: shelfStore)
         self.panelController = panelController
         panelController.show()
 
+        let globalHotKey = GlobalHotKey { [weak self] in
+            self?.stashCurrentClipboardSilently()
+        }
+        self.globalHotKey = globalHotKey
+        if settings.globalStashShortcutEnabled {
+            globalHotKey.register()
+        }
+
         self.statusBarController = StatusBarController(
             stateMachine: stateMachine,
+            shelfStore: shelfStore,
+            onStashClipboard: { [weak self] in self?.stashCurrentClipboardSilently() },
             onOpenSettings: { [weak self] in self?.showSettingsWindow() },
             onQuit: { NSApp.terminate(nil) }
         )
@@ -36,9 +56,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        globalHotKey?.unregister()
+        if settings.shelfExpiry == .untilQuit {
+            shelfStore?.clearUnpinned()
+        }
+        shelfStore?.stopMaintenanceLoop()
         panelController?.stop()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+
+    private func stashCurrentClipboardSilently() {
+        shelfStore?.addFromPasteboard(.general, sourceLabel: "Shortcut")
+    }
+
+    private func updateGlobalShortcut(enabled: Bool) {
+        if enabled {
+            globalHotKey?.register()
+        } else {
+            globalHotKey?.unregister()
+        }
     }
 
     private func registerSystemObservers() {
@@ -77,14 +114,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showSettingsWindow() {
-        guard let stateMachine else { return }
+        guard let stateMachine, let shelfStore else { return }
         launchAtLogin.refresh()
 
         let view = SettingsView(
             settings: settings,
+            shelfStore: shelfStore,
             launchAtLogin: launchAtLogin,
             geometrySummary: stateMachine.geometry.summary,
-            reduceMotion: stateMachine.reduceMotion
+            reduceMotion: stateMachine.reduceMotion,
+            onShortcutSettingChanged: { [weak self] enabled in
+                self?.updateGlobalShortcut(enabled: enabled)
+            }
         )
 
         if let window = settingsWindow {
@@ -95,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 340),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 500),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false

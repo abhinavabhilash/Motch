@@ -1,19 +1,25 @@
 import AppKit
 
-/// Owns the monochrome menu bar icon and its dropdown menu for settings, testing, and quit.
+/// Owns the monochrome menu bar icon and its dropdown menu for Shelf actions, settings, and quit.
 @MainActor
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let stateMachine: IslandStateMachine
+    private let shelfStore: ShelfStore
+    private let onStashClipboard: () -> Void
     private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
 
     init(
         stateMachine: IslandStateMachine,
+        shelfStore: ShelfStore,
+        onStashClipboard: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.stateMachine = stateMachine
+        self.shelfStore = shelfStore
+        self.onStashClipboard = onStashClipboard
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -35,7 +41,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let titleItem = NSMenuItem(title: "Motch v0.1", action: nil, keyEquivalent: "")
+        let titleItem = NSMenuItem(title: "Motch v0.2", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
@@ -49,6 +55,34 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleIsland), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        let stashItem = NSMenuItem(title: "Stash Clipboard", action: #selector(stashClipboard), keyEquivalent: "v")
+        stashItem.keyEquivalentModifierMask = [.option, .command]
+        stashItem.target = self
+        menu.addItem(stashItem)
+
+        let usageItem = NSMenuItem(title: "Shelf: \(shelfStore.formattedUsage)", action: nil, keyEquivalent: "")
+        usageItem.isEnabled = false
+        menu.addItem(usageItem)
+
+        let expiryMenu = NSMenu()
+        for option in ShelfExpiry.allCases {
+            let item = NSMenuItem(title: option.displayName, action: #selector(selectExpiry(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = (stateMachine.settings.shelfExpiry == option) ? .on : .off
+            expiryMenu.addItem(item)
+        }
+        let expiryParent = NSMenuItem(title: "Shelf Expiry", action: nil, keyEquivalent: "")
+        expiryParent.submenu = expiryMenu
+        menu.addItem(expiryParent)
+
+        let clearItem = NSMenuItem(title: "Clear Unpinned Items", action: #selector(clearUnpinned), keyEquivalent: "")
+        clearItem.target = self
+        clearItem.isEnabled = shelfStore.items.contains(where: { !$0.isPinned })
+        menu.addItem(clearItem)
+
+        menu.addItem(.separator())
 
         let hoverItem = NSMenuItem(title: "Enable Hover", action: #selector(toggleHoverEnabled), keyEquivalent: "")
         hoverItem.target = self
@@ -94,6 +128,21 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleIsland() {
         stateMachine.toggleExpanded()
+    }
+
+    @objc private func stashClipboard() {
+        onStashClipboard()
+    }
+
+    @objc private func selectExpiry(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let option = ShelfExpiry(rawValue: raw) {
+            stateMachine.settings.shelfExpiry = option
+            shelfStore.pruneExpired()
+        }
+    }
+
+    @objc private func clearUnpinned() {
+        shelfStore.clearUnpinned()
     }
 
     @objc private func toggleHoverEnabled() {

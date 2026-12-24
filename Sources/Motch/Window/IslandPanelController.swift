@@ -2,35 +2,49 @@ import AppKit
 import SwiftUI
 
 /// Owns the transparent `IslandPanel`, keeps it anchored over the notch (or floating pill),
-/// and synchronizes hover / click-through behavior with `IslandStateMachine`.
+/// handles drag-and-drop via `IslandDropView`, and synchronizes click-through with `IslandStateMachine`.
 @MainActor
 final class IslandPanelController {
     let stateMachine: IslandStateMachine
+    let shelfStore: ShelfStore
+
     private let panel: IslandPanel
+    private let dropView: IslandDropView
     private let hostingView: NSHostingView<IslandView>
     private let hoverMonitor = HoverMonitor()
 
-    init(stateMachine: IslandStateMachine) {
+    init(stateMachine: IslandStateMachine, shelfStore: ShelfStore) {
         self.stateMachine = stateMachine
+        self.shelfStore = shelfStore
 
+        let canvasSize = stateMachine.geometry.canvasSize
         let panel = IslandPanel(contentRect: stateMachine.geometry.panelFrame)
         self.panel = panel
 
-        let rootView = IslandView(stateMachine: stateMachine)
+        let dropView = IslandDropView(frame: NSRect(origin: .zero, size: canvasSize))
+        dropView.autoresizingMask = [.width, .height]
+        self.dropView = dropView
+
+        let rootView = IslandView(stateMachine: stateMachine, shelfStore: shelfStore)
         let hostingView = NSHostingView(rootView: rootView)
-        hostingView.frame = NSRect(origin: .zero, size: stateMachine.geometry.canvasSize)
+        hostingView.frame = NSRect(origin: .zero, size: canvasSize)
         hostingView.autoresizingMask = [.width, .height]
-        // Clear layer background so only the SwiftUI black shape is drawn.
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         self.hostingView = hostingView
 
-        panel.contentView = hostingView
+        dropView.addSubview(hostingView)
+        panel.contentView = dropView
 
         stateMachine.onStateChange = { [weak self] in
             self?.syncMousePassThrough(cursor: NSEvent.mouseLocation)
         }
 
+        stateMachine.onWillExpand = { [weak shelfStore] in
+            shelfStore?.pruneExpired()
+        }
+
+        configureDropView()
         configureHoverMonitor()
     }
 
@@ -52,8 +66,9 @@ final class IslandPanelController {
         let updated = NotchGeometry.measure(screen: screen)
         stateMachine.updateGeometry(updated)
         panel.setFrame(updated.panelFrame, display: true)
+        dropView.frame = NSRect(origin: .zero, size: updated.canvasSize)
         hostingView.frame = NSRect(origin: .zero, size: updated.canvasSize)
-        hostingView.rootView = IslandView(stateMachine: stateMachine)
+        hostingView.rootView = IslandView(stateMachine: stateMachine, shelfStore: shelfStore)
         syncMousePassThrough(cursor: NSEvent.mouseLocation)
     }
 
@@ -69,6 +84,10 @@ final class IslandPanelController {
             if panel.isKeyWindow {
                 panel.resignKey()
             }
+        case .dropTarget:
+            // Keep the panel receiving drag events while the user hovers a drag payload over it.
+            shouldAcceptClicks = true
+            panel.allowsKeyFocus = false
         case .peek, .expanded:
             shouldAcceptClicks = stateMachine.interactiveRect.contains(cursor)
             panel.allowsKeyFocus = (stateMachine.state == .expanded)
@@ -79,10 +98,27 @@ final class IslandPanelController {
         }
     }
 
+    private func configureDropView() {
+        dropView.onDragEntered = { [weak self] in
+            self?.stateMachine.beginDropTarget()
+        }
+
+        dropView.onDragExited = { [weak self] in
+            self?.stateMachine.endDropTarget()
+        }
+
+        dropView.onPerformDrop = { [weak self] pasteboard in
+            guard let self else { return false }
+            let added = self.shelfStore.addFromPasteboard(pasteboard, sourceLabel: "Drop")
+            self.stateMachine.completeDrop(success: added)
+            return added
+        }
+    }
+
     private func configureHoverMonitor() {
-        hoverMonitor.onMouseMoved = { [weak self] point in
+        hoverMonitor.onMouseMoved = { [weak self] point, isDragging in
             guard let self else { return }
-            self.stateMachine.handleMouseMoved(to: point)
+            self.stateMachine.handleMouseMoved(to: point, isDragging: isDragging)
             self.syncMousePassThrough(cursor: point)
         }
 
@@ -95,7 +131,13 @@ final class IslandPanelController {
         }
 
         hoverMonitor.onEscapeKey = { [weak self] in
-            self?.stateMachine.dismiss()
+            guard let self, self.stateMachine.state != .idle else { return }
+            self.stateMachine.dismiss()
+        }
+
+        hoverMonitor.onPasteKey = { [weak self] in
+            guard let self, self.stateMachine.state == .expanded else { return }
+            self.shelfStore.addFromPasteboard(.general, sourceLabel: "Paste")
         }
 
         hoverMonitor.onSwipeUp = { [weak self] in

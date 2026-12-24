@@ -107,8 +107,8 @@ struct NotchGeometry: Equatable, Sendable {
         // State sizes scale cleanly relative to the measured notch/pill.
         let peekWidth = measuredWidth + 32
         let peekHeight = measuredHeight + 10
-        let expandedWidth = max(388, measuredWidth + 180)
-        let expandedHeight = (isNotched ? measuredHeight : 14) + 132
+        let expandedWidth = max(476, measuredWidth + 272)
+        let expandedHeight = (isNotched ? measuredHeight : 14) + 168
 
         // Canvas leaves breathing room around the expanded shape so spring overshoot
         // and concave top ears are never clipped by the NSPanel bounds.
