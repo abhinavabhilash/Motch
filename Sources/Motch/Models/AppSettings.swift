@@ -14,6 +14,7 @@ final class AppSettings {
         static let hapticsEnabled = "motch.hapticsEnabled"
         static let shelfExpiry = "motch.shelfExpiry"
         static let globalStashShortcutEnabled = "motch.globalStashShortcutEnabled"
+        static let disabledActivityIDs = "motch.disabledActivityIDs"
     }
 
     private let defaults: UserDefaults
@@ -53,6 +54,23 @@ final class AppSettings {
         didSet { defaults.set(globalStashShortcutEnabled, forKey: Keys.globalStashShortcutEnabled) }
     }
 
+    /// Activity provider IDs explicitly turned off by the user (all default to enabled).
+    var disabledActivityIDs: Set<String> {
+        didSet { defaults.set(Array(disabledActivityIDs).sorted(), forKey: Keys.disabledActivityIDs) }
+    }
+
+    func isActivityEnabled(_ id: String) -> Bool {
+        !disabledActivityIDs.contains(id)
+    }
+
+    func setActivityEnabled(_ id: String, enabled: Bool) {
+        if enabled {
+            disabledActivityIDs.remove(id)
+        } else {
+            disabledActivityIDs.insert(id)
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
@@ -67,6 +85,8 @@ final class AppSettings {
             self.shelfExpiry = .twentyFourHours
         }
         self.globalStashShortcutEnabled = defaults.object(forKey: Keys.globalStashShortcutEnabled) as? Bool ?? true
+        let storedDisabled = defaults.stringArray(forKey: Keys.disabledActivityIDs) ?? []
+        self.disabledActivityIDs = Set(storedDisabled)
     }
 
     func resetDefaults() {
@@ -77,5 +97,6 @@ final class AppSettings {
         hapticsEnabled = true
         shelfExpiry = .twentyFourHours
         globalStashShortcutEnabled = true
+        disabledActivityIDs = []
     }
 }

@@ -48,4 +48,9 @@ final class IslandPanel: NSPanel {
     override var canBecomeMain: Bool {
         false
     }
+
+    /// Prevent AppKit from pushing the panel down below the menu bar or notch safe area.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }

@@ -12,9 +12,13 @@ final class HoverMonitor {
     var onEscapeKey: (() -> Void)?
     var onPasteKey: (() -> Void)?
     var onSwipeUp: (() -> Void)?
+    /// Fires when the user performs a two-finger horizontal swipe (`true` = swipe left/next, `false` = swipe right/previous).
+    var onSwipeSideways: ((Bool) -> Void)?
 
-    /// Cumulative upward scroll delta used to detect a deliberate swipe-up gesture.
+    /// Cumulative scroll deltas used to detect deliberate swipe gestures.
     private var upwardScrollAccumulator: CGFloat = 0
+    private var horizontalScrollAccumulator: CGFloat = 0
+    private var horizontalSwipeTriggered: Bool = false
 
     func start() {
         guard globalMonitors.isEmpty && localMonitors.isEmpty else { return }
@@ -96,12 +100,15 @@ final class HoverMonitor {
             localMonitors.append(keyLocal)
         }
 
-        // Trackpad swipe up (scroll upward on the expanded island) collapses it.
+        // Trackpad swipe up collapses; two-finger swipe sideways switches activity or tab.
+        // Ignore inertial momentum events so lingering wheel-picker scrolling never closes Motch.
         if let scrollLocal = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            guard event.momentumPhase.isEmpty else { return event }
+            let deltaX = event.scrollingDeltaX
             let deltaY = event.scrollingDeltaY
             let phase = event.phase
             MainActor.assumeIsolated {
-                self?.handleScroll(deltaY: deltaY, phase: phase)
+                self?.handleScroll(deltaX: deltaX, deltaY: deltaY, phase: phase)
             }
             return event
         }) {
@@ -120,10 +127,27 @@ final class HoverMonitor {
         localMonitors.removeAll()
     }
 
-    private func handleScroll(deltaY: CGFloat, phase: NSEvent.Phase) {
+    private func handleScroll(deltaX: CGFloat, deltaY: CGFloat, phase: NSEvent.Phase) {
         if phase == .began || phase == .ended || phase == .cancelled {
             upwardScrollAccumulator = 0
+            horizontalScrollAccumulator = 0
+            horizontalSwipeTriggered = false
         }
+
+        // Prioritize the dominant axis so diagonal swipes feel crisp and predictable.
+        if abs(deltaX) > abs(deltaY) * 1.25 {
+            upwardScrollAccumulator = 0
+            guard !horizontalSwipeTriggered else { return }
+            horizontalScrollAccumulator += deltaX
+            if abs(horizontalScrollAccumulator) > 36 {
+                let forward = horizontalScrollAccumulator < 0
+                horizontalSwipeTriggered = true
+                horizontalScrollAccumulator = 0
+                onSwipeSideways?(forward)
+            }
+            return
+        }
+
         if deltaY > 0 {
             upwardScrollAccumulator += deltaY
             if upwardScrollAccumulator > 28 {

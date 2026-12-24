@@ -7,28 +7,40 @@ import SwiftUI
 final class IslandPanelController {
     let stateMachine: IslandStateMachine
     let shelfStore: ShelfStore
+    let activityManager: ActivityManager
 
     private let panel: IslandPanel
     private let dropView: IslandDropView
     private let hostingView: NSHostingView<IslandView>
     private let hoverMonitor = HoverMonitor()
 
-    init(stateMachine: IslandStateMachine, shelfStore: ShelfStore) {
+    init(
+        stateMachine: IslandStateMachine,
+        shelfStore: ShelfStore,
+        activityManager: ActivityManager
+    ) {
         self.stateMachine = stateMachine
         self.shelfStore = shelfStore
+        self.activityManager = activityManager
 
-        let canvasSize = stateMachine.geometry.canvasSize
-        let panel = IslandPanel(contentRect: stateMachine.geometry.panelFrame)
+        let panelFrame = stateMachine.geometry.panelFrame
+        let canvasSize = panelFrame.size
+        let panel = IslandPanel(contentRect: panelFrame)
         self.panel = panel
 
         let dropView = IslandDropView(frame: NSRect(origin: .zero, size: canvasSize))
         dropView.autoresizingMask = [.width, .height]
         self.dropView = dropView
 
-        let rootView = IslandView(stateMachine: stateMachine, shelfStore: shelfStore)
+        let rootView = IslandView(
+            stateMachine: stateMachine,
+            shelfStore: shelfStore,
+            activityManager: activityManager
+        )
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.frame = NSRect(origin: .zero, size: canvasSize)
         hostingView.autoresizingMask = [.width, .height]
+        hostingView.safeAreaRegions = []
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         self.hostingView = hostingView
@@ -42,6 +54,10 @@ final class IslandPanelController {
 
         stateMachine.onWillExpand = { [weak shelfStore] in
             shelfStore?.pruneExpired()
+        }
+
+        stateMachine.onPrimaryClick = { [weak self] in
+            self?.activityManager.primaryActivity?.handlePrimaryTap() ?? false
         }
 
         configureDropView()
@@ -66,9 +82,13 @@ final class IslandPanelController {
         let updated = NotchGeometry.measure(screen: screen)
         stateMachine.updateGeometry(updated)
         panel.setFrame(updated.panelFrame, display: true)
-        dropView.frame = NSRect(origin: .zero, size: updated.canvasSize)
-        hostingView.frame = NSRect(origin: .zero, size: updated.canvasSize)
-        hostingView.rootView = IslandView(stateMachine: stateMachine, shelfStore: shelfStore)
+        dropView.frame = NSRect(origin: .zero, size: updated.panelFrame.size)
+        hostingView.frame = NSRect(origin: .zero, size: updated.panelFrame.size)
+        hostingView.rootView = IslandView(
+            stateMachine: stateMachine,
+            shelfStore: shelfStore,
+            activityManager: activityManager
+        )
         syncMousePassThrough(cursor: NSEvent.mouseLocation)
     }
 
@@ -85,12 +105,14 @@ final class IslandPanelController {
                 panel.resignKey()
             }
         case .dropTarget:
-            // Keep the panel receiving drag events while the user hovers a drag payload over it.
             shouldAcceptClicks = true
             panel.allowsKeyFocus = false
-        case .peek, .expanded:
+        case .peek, .compact, .minimal:
             shouldAcceptClicks = stateMachine.interactiveRect.contains(cursor)
-            panel.allowsKeyFocus = (stateMachine.state == .expanded)
+            panel.allowsKeyFocus = false
+        case .expanded:
+            shouldAcceptClicks = stateMachine.stayOpenRect.contains(cursor)
+            panel.allowsKeyFocus = true
         }
 
         if panel.ignoresMouseEvents == shouldAcceptClicks {
@@ -124,25 +146,52 @@ final class IslandPanelController {
 
         hoverMonitor.onGlobalClick = { [weak self] point in
             guard let self else { return }
-            if self.stateMachine.state != .idle && !self.stateMachine.interactiveRect.contains(point) {
+            if !self.stateMachine.isRestingState && !self.stateMachine.stayOpenRect.contains(point) {
                 self.stateMachine.handleOutsideClick()
                 self.syncMousePassThrough(cursor: point)
             }
         }
 
         hoverMonitor.onEscapeKey = { [weak self] in
-            guard let self, self.stateMachine.state != .idle else { return }
+            guard let self, !self.stateMachine.isRestingState else { return }
             self.stateMachine.dismiss()
         }
 
         hoverMonitor.onPasteKey = { [weak self] in
             guard let self, self.stateMachine.state == .expanded else { return }
+            self.stateMachine.selectTab(.shelf)
             self.shelfStore.addFromPasteboard(.general, sourceLabel: "Paste")
         }
 
         hoverMonitor.onSwipeUp = { [weak self] in
             guard let self, self.stateMachine.state == .expanded else { return }
+            if self.isTimerWheelVisible || self.stateMachine.isDismissCoolingDown { return }
             self.stateMachine.dismiss()
         }
+
+        hoverMonitor.onSwipeSideways = { [weak self] forward in
+            guard let self else { return }
+            if self.isTimerWheelVisible || self.stateMachine.isDismissCoolingDown { return }
+            switch self.stateMachine.state {
+            case .minimal:
+                self.activityManager.cycleActivity(forward: forward)
+            case .expanded:
+                // Only switch tabs when not horizontally scrolling a wide Shelf.
+                if self.stateMachine.selectedTab == .activities || self.shelfStore.items.count <= 3 {
+                    self.stateMachine.toggleExpandedTab()
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private var isTimerWheelVisible: Bool {
+        guard stateMachine.state == .expanded,
+              stateMachine.selectedTab == .activities,
+              let timer = activityManager.providers.first(where: { $0.id == "timer" }) as? TimerActivityProvider else {
+            return false
+        }
+        return timer.isShowingCustomInput && !timer.isActive
     }
 }

@@ -1,11 +1,14 @@
 import AppKit
 
-/// Owns the monochrome menu bar icon and its dropdown menu for Shelf actions, settings, and quit.
+/// Owns the monochrome menu bar icon and its dropdown menu for Activities, Shelf, settings, and quit.
 @MainActor
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let stateMachine: IslandStateMachine
     private let shelfStore: ShelfStore
+    private let activityManager: ActivityManager
+    private let timerProvider: TimerActivityProvider
+    private let batteryProvider: BatteryActivityProvider
     private let onStashClipboard: () -> Void
     private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
@@ -13,12 +16,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     init(
         stateMachine: IslandStateMachine,
         shelfStore: ShelfStore,
+        activityManager: ActivityManager,
+        timerProvider: TimerActivityProvider,
+        batteryProvider: BatteryActivityProvider,
         onStashClipboard: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.stateMachine = stateMachine
         self.shelfStore = shelfStore
+        self.activityManager = activityManager
+        self.timerProvider = timerProvider
+        self.batteryProvider = batteryProvider
         self.onStashClipboard = onStashClipboard
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
@@ -41,7 +50,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let titleItem = NSMenuItem(title: "Motch v0.2", action: nil, keyEquivalent: "")
+        let titleItem = NSMenuItem(title: "Motch v0.3", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
@@ -49,12 +58,59 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         screenItem.isEnabled = false
         menu.addItem(screenItem)
 
+        if batteryProvider.hasBattery {
+            let batteryLine = NSMenuItem(
+                title: "Battery: \(batteryProvider.percentage)% • \(batteryProvider.statusLabel)",
+                action: nil,
+                keyEquivalent: ""
+            )
+            batteryLine.isEnabled = false
+            menu.addItem(batteryLine)
+        }
+
         menu.addItem(.separator())
 
         let toggleTitle = stateMachine.state == .expanded ? "Collapse Island" : "Expand Island"
         let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleIsland), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        // Quick Timer submenu for testing & everyday use.
+        let timerMenu = NSMenu()
+        if timerProvider.isActive {
+            let statusLine = NSMenuItem(title: "Remaining: \(timerProvider.formattedRemaining)", action: nil, keyEquivalent: "")
+            statusLine.isEnabled = false
+            timerMenu.addItem(statusLine)
+
+            let pauseTitle = timerProvider.isFinished ? "Stop Alarm" : (timerProvider.isRunning ? "Pause" : "Resume")
+            let pauseItem = NSMenuItem(title: pauseTitle, action: #selector(toggleTimer), keyEquivalent: "")
+            pauseItem.target = self
+            timerMenu.addItem(pauseItem)
+
+            let addMinItem = NSMenuItem(title: "Add 1 Minute", action: #selector(addTimerMinute), keyEquivalent: "")
+            addMinItem.target = self
+            timerMenu.addItem(addMinItem)
+
+            let resetItem = NSMenuItem(title: "Reset Timer", action: #selector(resetTimer), keyEquivalent: "")
+            resetItem.target = self
+            timerMenu.addItem(resetItem)
+        } else {
+            for minutes in [1, 5, 10, 25] {
+                let item = NSMenuItem(title: "Start \(minutes) min Timer", action: #selector(startTimerPreset(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = minutes
+                timerMenu.addItem(item)
+            }
+            timerMenu.addItem(.separator())
+            let customItem = NSMenuItem(title: "Custom Timer…", action: #selector(promptCustomTimer), keyEquivalent: "")
+            customItem.target = self
+            timerMenu.addItem(customItem)
+        }
+        let timerParent = NSMenuItem(title: "Timer", action: nil, keyEquivalent: "")
+        timerParent.submenu = timerMenu
+        menu.addItem(timerParent)
+
+        menu.addItem(.separator())
 
         let stashItem = NSMenuItem(title: "Stash Clipboard", action: #selector(stashClipboard), keyEquivalent: "v")
         stashItem.keyEquivalentModifierMask = [.option, .command]
@@ -128,6 +184,32 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleIsland() {
         stateMachine.toggleExpanded()
+    }
+
+    @objc private func startTimerPreset(_ sender: NSMenuItem) {
+        if let minutes = sender.representedObject as? Int {
+            activityManager.setProviderEnabled(timerProvider.id, enabled: true)
+            timerProvider.startPreset(minutes: minutes)
+        }
+    }
+
+    @objc private func promptCustomTimer() {
+        activityManager.setProviderEnabled(timerProvider.id, enabled: true)
+        stateMachine.selectTab(.activities)
+        timerProvider.setCustomPickerVisible(true)
+        stateMachine.expandImmediately()
+    }
+
+    @objc private func toggleTimer() {
+        timerProvider.togglePauseResume()
+    }
+
+    @objc private func addTimerMinute() {
+        timerProvider.addMinute()
+    }
+
+    @objc private func resetTimer() {
+        timerProvider.reset()
     }
 
     @objc private func stashClipboard() {

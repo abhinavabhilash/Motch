@@ -29,10 +29,11 @@ final class LaunchAtLoginModel {
     }
 }
 
-/// Lightweight macOS Settings window for Motch v0.2.
+/// Lightweight macOS Settings window for Motch v0.3.
 struct SettingsView: View {
     @Bindable var settings: AppSettings
     let shelfStore: ShelfStore
+    let activityManager: ActivityManager
     let launchAtLogin: LaunchAtLoginModel
     let geometrySummary: String
     let reduceMotion: Bool
@@ -40,6 +41,15 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section("Live Activities") {
+                ForEach(activityManager.providers, id: \.id) { provider in
+                    Toggle(provider.displayName, isOn: Binding(
+                        get: { activityManager.isProviderEnabled(provider.id) },
+                        set: { activityManager.setProviderEnabled(provider.id, enabled: $0) }
+                    ))
+                }
+            }
+
             Section("Temporary Shelf") {
                 Picker("Expire unpinned items", selection: $settings.shelfExpiry) {
                     ForEach(ShelfExpiry.allCases) { option in

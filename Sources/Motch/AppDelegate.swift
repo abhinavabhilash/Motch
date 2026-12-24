@@ -1,13 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Coordinates app startup, Shelf persistence, global `⌥⌘V` hotkey,
+/// Coordinates app startup, Shelf persistence, Activity providers, global `⌥⌘V` hotkey,
 /// display/wake/accessibility notifications, panel controller, menu bar, and Settings window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings()
     private let launchAtLogin = LaunchAtLoginModel()
     private var shelfStore: ShelfStore?
+    private var activityManager: ActivityManager?
+    private var timerProvider: TimerActivityProvider?
+    private var batteryProvider: BatteryActivityProvider?
     private var stateMachine: IslandStateMachine?
     private var panelController: IslandPanelController?
     private var statusBarController: StatusBarController?
@@ -28,11 +31,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let stateMachine = IslandStateMachine(geometry: geometry, settings: settings)
         self.stateMachine = stateMachine
 
+        let activityManager = ActivityManager(settings: settings)
+        self.activityManager = activityManager
+        let timerProvider = TimerActivityProvider()
+        let batteryProvider = BatteryActivityProvider()
+        self.timerProvider = timerProvider
+        self.batteryProvider = batteryProvider
+
+        stateMachine.isShowingTallContent = { [weak stateMachine, weak timerProvider] in
+            guard let stateMachine, let timerProvider else { return false }
+            return stateMachine.selectedTab == .activities
+                && timerProvider.isShowingCustomInput
+                && !timerProvider.isActive
+        }
+
+        timerProvider.onPickerVisibilityChange = { [weak stateMachine] visible in
+            guard let stateMachine else { return }
+            if visible {
+                stateMachine.notifyTallLayoutChanged()
+            } else {
+                stateMachine.beginShrinkHold()
+            }
+        }
+
+        activityManager.onActivitiesChanged = { [weak stateMachine, weak activityManager] in
+            guard let stateMachine, let activityManager else { return }
+            stateMachine.updateActiveActivityCount(activityManager.activeProviders.count)
+        }
+
+        activityManager.register(timerProvider)
+        activityManager.register(batteryProvider)
+
         shelfStore.onFeedback = { [weak stateMachine] feedback in
             stateMachine?.showTransientFeedback(feedback)
         }
 
-        let panelController = IslandPanelController(stateMachine: stateMachine, shelfStore: shelfStore)
+        let panelController = IslandPanelController(
+            stateMachine: stateMachine,
+            shelfStore: shelfStore,
+            activityManager: activityManager
+        )
         self.panelController = panelController
         panelController.show()
 
@@ -47,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusBarController = StatusBarController(
             stateMachine: stateMachine,
             shelfStore: shelfStore,
+            activityManager: activityManager,
+            timerProvider: timerProvider,
+            batteryProvider: batteryProvider,
             onStashClipboard: { [weak self] in self?.stashCurrentClipboardSilently() },
             onOpenSettings: { [weak self] in self?.showSettingsWindow() },
             onQuit: { NSApp.terminate(nil) }
@@ -57,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         globalHotKey?.unregister()
+        activityManager?.stopAll()
         if settings.shelfExpiry == .untilQuit {
             shelfStore?.clearUnpinned()
         }
@@ -107,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func handleSystemDidWake() {
         panelController?.repositionForCurrentScreens()
+        batteryProvider?.readPowerSourceSnapshot()
     }
 
     @objc private func handleAccessibilityChanged() {
@@ -114,12 +157,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showSettingsWindow() {
-        guard let stateMachine, let shelfStore else { return }
+        guard let stateMachine, let shelfStore, let activityManager else { return }
         launchAtLogin.refresh()
 
         let view = SettingsView(
             settings: settings,
             shelfStore: shelfStore,
+            activityManager: activityManager,
             launchAtLogin: launchAtLogin,
             geometrySummary: stateMachine.geometry.summary,
             reduceMotion: stateMachine.reduceMotion,
@@ -136,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 430, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 430, height: 560),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
